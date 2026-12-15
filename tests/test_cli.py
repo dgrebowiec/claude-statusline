@@ -388,3 +388,12 @@ def test_agent_panel_right_part_follows_the_theme():
     assert "\033[48;5;" in right_part(*args, "slant")
     assert "\033[48;5;" not in right_part(*args, "plain")
     assert "\n" not in right_part(*args, "boxes")
+
+
+def test_context_percentage_matches_the_tokens(tmp_path):
+    payload = _payload(pct=51)
+    payload["context_window"]["total_input_tokens"] = 202_000
+    out = _render(tmp_path, payload)
+    assert "20% (202k/1.0M) auto-compact: 51% ! high" in out
+    payload["context_window"]["used_percentage"] = 20
+    assert "auto-compact" not in _render(tmp_path, payload)

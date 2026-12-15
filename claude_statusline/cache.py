@@ -1,9 +1,29 @@
 """State of the prompt cache, from the last API calls in the transcript."""
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from .transcript import tail_lines, usage_record
 
 TTL_SECONDS = {"5m": 300, "1h": 3600}
+
+
+def context_tokens(transcript: str, lines: int = 400) -> Optional[int]:
+    """Tokens in the context of the last API call: new input, cache reads and cache writes."""
+    for line in reversed(tail_lines(transcript, lines)):
+        rec = usage_record(line)
+        if rec is not None:
+            read, write = _cache_io(rec["usage"])
+            return (rec["usage"].get("input_tokens") or 0) + read + write
+    return None
+
+
+def _cache_io(usage: Dict[str, Any]) -> Tuple[int, int]:
+    read = usage.get("cache_read_input_tokens") or 0
+    write = usage.get("cache_creation_input_tokens")
+    if write is None:
+        tiers = usage.get("cache_creation") or {}
+        write = ((tiers.get("ephemeral_5m_input_tokens") or 0)
+                 + (tiers.get("ephemeral_1h_input_tokens") or 0))
+    return read, write
 
 
 def last_cache_io(transcript: str, lines: int = 400) -> Optional[Tuple[int, int]]:
@@ -12,14 +32,7 @@ def last_cache_io(transcript: str, lines: int = 400) -> Optional[Tuple[int, int]
         rec = usage_record(line)
         if rec is None:
             continue
-        usage = rec["usage"]
-        read = usage.get("cache_read_input_tokens") or 0
-        write = usage.get("cache_creation_input_tokens")
-        if write is None:
-            tiers = usage.get("cache_creation") or {}
-            write = ((tiers.get("ephemeral_5m_input_tokens") or 0)
-                     + (tiers.get("ephemeral_1h_input_tokens") or 0))
-        return read, write
+        return _cache_io(rec["usage"])
     return None
 
 

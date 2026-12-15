@@ -84,6 +84,15 @@ def weighted(usage: Mapping, model: str) -> float:
     ) / REF_PRICE
 
 
+def context_size(model_id: Optional[str]) -> Optional[int]:
+    """Context window of a Claude model: 1M from version 4.6 on, 200K before; None when unknown."""
+    match = re.search(r"(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?!\d)", model_id or "")
+    if not match:
+        return None
+    version = (int(match.group(1)), int(match.group(2) or 0))
+    return 1_000_000 if version >= (4, 6) or "[1m]" in model_id else 200_000
+
+
 def display_model(model_id: str) -> str:
     """claude-sonnet-5-5 -> Sonnet 5.5; ids that do not fit the pattern are returned as they are."""
     match = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?", model_id or "")

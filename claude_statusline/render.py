@@ -11,7 +11,7 @@ from . import themes
 from .cache import cache_status, last_cache_io
 from .config import SECOND_ROW_FIELDS, Config
 from .samples import Samples, write_effort
-from .pricing import display_model, known_input_price
+from .pricing import context_size, display_model, known_input_price
 from .agents import Agent, running_agents
 from .transcript import last_skill
 from .usage import load_index, share_numbers
@@ -52,6 +52,7 @@ MODEL_LEVELS = ((8.0, "bad"), (3.5, "high"), (1.5, "warn"), (0.5, "fair"), (0.0,
 EFFORT_LEVELS = {"low": "ok", "medium": "warn", "high": "high", "xhigh": "bad", "max": "maroon"}
 
 BAR_WIDTH = 20
+AGENT_BAR_WIDTH = 10  # agent rows hold more segments
 LIMITS = {"5h": ("five_hour", 5), "7d": ("seven_day", 168)}  # field -> (payload key, hours)
 
 
@@ -222,7 +223,7 @@ def _skill(f: Frame) -> Optional[str]:
     return text if f.config.level == "minimal" else "skill: " + text
 
 
-def progress_bar(config: Config, filled: int) -> str:
+def progress_bar(config: Config, filled: int, width: int = BAR_WIDTH) -> str:
     """A bar of `filled` cells in the configured style; on the filled themes the empty cells are
     dimmed."""
     on_block = colours_enabled(config) and themes.THEMES.get(config.theme, themes.THEMES["plain"]).filled
@@ -230,36 +231,51 @@ def progress_bar(config: Config, filled: int) -> str:
     if name == "auto":
         name = "bricks" if on_block else "ascii"
     full, empty, before, after = themes.BARS[name]
-    rest = empty * (BAR_WIDTH - filled)
+    rest = empty * (width - filled)
     if on_block and rest:
         rest = f"\033[2m{rest}\033[22m"
     return before + full * filled + rest + after
 
 
-def bar_for(config: Config, pct: int) -> str:
+def bar_for(config: Config, pct: int, width: int = BAR_WIDTH) -> str:
     """The bar of a field at `pct` percent, followed by a space."""
-    filled = max(0, min(pct * BAR_WIDTH // 100, BAR_WIDTH))
-    return progress_bar(config, filled) + " "
+    filled = max(0, min(pct * width // 100, width))
+    return progress_bar(config, filled, width) + " "
+
+
+# Rounding alone makes the two context percentages differ by a point.
+COMPACT_GAP = 2
 
 
 def _context(f: Frame) -> str:
+    """Share of the whole window, and of the auto-compact window when that one is smaller.
+
+    Claude Code counts used_percentage against the auto-compact window (about 400K on 1M
+    models), so next to tokens / window size it would contradict them. The colour and the
+    warnings follow it all the same: compaction is what comes first.
+    """
     context = f.payload.get("context_window") or {}
     pct = context.get("used_percentage")
     if pct is None:
         return "context: " + paint("no data", "dim", f.on)
     pct_int = int(float(pct))
     style = usage_style(f.config, pct_int)
-    if f.config.level == "minimal":
-        return paint(f"{pct_int}%", style, f.on)
-    bar = bar_for(f.config, pct_int) if f.config.has_bar("context") else ""
-    out = paint(f"{bar}{pct_int}%", style, f.on)
     tokens = context.get("total_input_tokens")
     size = context.get("context_window_size")
+    shown = int(100 * tokens / size) if tokens and size else pct_int
+    if abs(pct_int - shown) < COMPACT_GAP:
+        shown = pct_int
+    if f.config.level == "minimal":
+        return paint(f"{shown}%", style, f.on)
+    bar = bar_for(f.config, shown) if f.config.has_bar("context") else ""
+    out = paint(f"{bar}{shown}%", style, f.on)
     if tokens is not None and size is not None:
         detail = f"({fmt_tokens(tokens)}/{fmt_tokens(size)}"
         if f.config.level == "detailed":
             detail += f", {fmt_tokens(size - tokens)} left"
         out += " " + paint(detail + ")", "dim", f.on)
+    if pct_int > shown:
+        out += " " + paint(f"auto-compact: {pct_int}%", style, f.on)
     # The warnings stay, whatever the colours.
     if pct_int >= 75:
         out += " " + paint("!! FULL: run /compact or start a new session", "bad", f.on)
@@ -441,8 +457,41 @@ def build(payload: Dict[str, Any], now: float, config: Config, sources: Sources)
 AGENT_LABEL_WIDTH = 40
 
 
+def _compact_window(f: Frame) -> Optional[Tuple[int, float]]:
+    """(window size, auto-compact window) of the main session, from its two context shares.
+
+    used_percentage is a whole number, so below 5% the result would be too rough to use.
+    """
+    context = f.payload.get("context_window") or {}
+    tokens, size = context.get("total_input_tokens"), context.get("context_window_size")
+    pct = context.get("used_percentage")
+    if not tokens or not size or not pct or pct < 5:
+        return None
+    return size, min(size, 100 * tokens / pct)
+
+
+def _agent_context(agent: Agent, f: Frame) -> Optional[Tuple[str, str]]:
+    """How full the subagent's context is, coloured like the main context field: by the
+    auto-compact window, taken to be the main session's on a model with the same window."""
+    tokens = agent.context_tokens
+    if not tokens:
+        return None
+    size = context_size(agent.model_id)
+    if size is None:
+        return "context: " + paint(fmt_tokens(tokens), "dim", f.on), "none"
+    main = _compact_window(f)
+    limit = main[1] if main and main[0] == size else size
+    pct, fill = int(100 * tokens / size), 100 * tokens / limit
+    minimal = f.config.level == "minimal"
+    bar = bar_for(f.config, pct, AGENT_BAR_WIDTH) if f.config.has_bar("context") and not minimal else ""
+    text = paint(f"{bar}{pct}%", usage_style(f.config, fill), f.on)
+    if not minimal:
+        text += " " + paint(f"({fmt_tokens(tokens)}/{fmt_tokens(size)})", "dim", f.on)
+    return text, usage_tone(f.config, "context", fill)
+
+
 def _agent_row(agent: Agent, f: Frame) -> List[Tuple[str, str]]:
-    """One running subagent: name and task, model, skill, run time."""
+    """One running subagent: name and task, model, effort, context, skill, run time."""
     from .subagent import fmt_elapsed
     label = agent.description
     if len(label) > AGENT_LABEL_WIDTH:
@@ -457,6 +506,9 @@ def _agent_row(agent: Agent, f: Frame) -> List[Tuple[str, str]]:
     if agent.effort and (f.filled or not model):
         row.append((paint(f"effort: {agent.effort}", effort_style(agent.effort, graded), f.on),
                     effort_style(agent.effort, graded)))
+    context = _agent_context(agent, f)
+    if context:
+        row.append(context)
     if agent.skill:
         row.append(("skill: " + paint(agent.skill, "skill", f.on), "skill"))
     if agent.started:
@@ -505,8 +557,9 @@ class DemoSources(Sources):
 
     def agents(self, transcript: str, now: float) -> List[Agent]:
         return [Agent("worker", "Implement the config parser", now - 375, "claude-sonnet-5-5",
-                      "medium", "kotlin-android"),
-                Agent("Explore", "Map the cache module", now - 42, "claude-haiku-5-5", None, None)]
+                      "medium", "kotlin-android", 310_000),
+                Agent("Explore", "Map the cache module", now - 42, "claude-haiku-5-5", None, None,
+                      64_000)]
 
     def observe_limits(self, payload, now):
         pass

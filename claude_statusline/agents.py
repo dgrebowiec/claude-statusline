@@ -9,6 +9,7 @@ import os
 from dataclasses import dataclass
 from typing import List, Optional
 
+from .cache import context_tokens
 from .transcript import last_model, last_skill, parse_time, tail_lines
 
 # An agent whose transcript has not changed for this long is taken as gone (killed, crashed).
@@ -23,6 +24,7 @@ class Agent:
     model_id: Optional[str]
     effort: Optional[str]
     skill: Optional[str]
+    context_tokens: Optional[int] = None  # size of the last API call's context
 
 
 def _first_time(path: str) -> Optional[float]:
@@ -75,6 +77,7 @@ def running_agents(transcript: str, now: float) -> List[Agent]:
             model_id=last_model(path),
             effort=_last_effort(path),
             skill=last_skill(path),
+            context_tokens=context_tokens(path),
         ))
     agents.sort(key=lambda a: a.started or now)
     return agents

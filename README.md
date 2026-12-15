@@ -14,12 +14,15 @@ Haiku 5.5 | [##------------------] 12% (118k/1.0M) | cache 1h: until 16:30:26 | 
 - **Model and effort:** model name and the effort level (`effort: high` etc.) when Claude Code reports it.
 - **Skill:** the skill invoked last in this session (`skill: plan-tracker`), by Claude or as a
   `/command`; read from the transcript, hidden until one is used.
-- **Context:** share of the window used, tokens used / window size, warnings at 50% and 75%.
+- **Context:** share of the window used, tokens used / window size. When Claude Code compacts earlier than
+  at the full window (about 400K on 1M models, see `/autocompact`), `auto-compact: 51%` shows how close that
+  is. Colour and warnings (at 50% and 75%) follow the auto-compact share.
 - **Prompt cache:** tier of the last cache write (`5m` or `1h`) and time until it expires.
 - **Cache reads and writes (optional `cacheio` field):** tokens read from and written to the
   prompt cache by the last API call, e.g. `cache read 118k, write 4k`.
 - **Agents (optional `agents` field):** each subagent still at work on a row of its own below
-  the status line: its type and task, model and effort, last skill and run time. Off by default.
+  the status line: its type and task, model and effort, how full its context is, last skill and run time,
+  in the same colours as the main line. Off by default.
 - **Plan limits:** 5-hour and 7-day usage with time until reset, from Claude Code's own data.
 - **Session share:** estimate of how much of each limit this session used.
 - **Agent panel (optional, Claude Code before 2.1.325 only):** each running subagent's model, effort, last skill, prompt cache and share of the
@@ -144,7 +147,7 @@ The agent panel keeps its own plain rows.
 
 > **Claude Code 2.1.325 and later no longer support custom agent rows:** the
 > `subagentStatusLine` setting is deprecated and has no effect, the rows below the prompt always
-> look the default way. To see each running agent (type, task, model, effort, last skill, run
+> look the default way. To see each running agent (type, task, model, effort, context, last skill, run
 > time) turn on the `agents` field instead: `claude-statusline configure`, or add `agents` to
 > `--fields`, e.g. `claude-statusline config --fields model,effort,skill,context,cache,5h,7d,share,agents`.
 > Each agent then gets a row of its own below the status line.

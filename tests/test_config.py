@@ -403,3 +403,42 @@ def test_agents_field_adds_a_row_per_agent_and_is_off_by_default():
     lines = preview(Config(fields=DEFAULT_FIELDS + ["agents"], colors=False)).splitlines()
     assert lines[1].startswith("\u25b8 worker | Implement") and "skill: kotlin-android" in lines[1]
     assert lines[2].startswith("\u25b8 Explore")
+
+
+def test_agent_rows_show_context_coloured_like_the_main_line():
+    from claude_statusline.agents import Agent
+    from claude_statusline.render import DEMO_NOW, DEMO_PAYLOAD, DemoSources, build
+
+    class One(DemoSources):
+        def __init__(self, model):
+            super().__init__()
+            self.model = model
+
+        def agents(self, transcript, now):
+            return [Agent("worker", "Task", None, self.model, "low", None, 202_000)]
+
+    def row(model, used, **options):
+        payload = {**DEMO_PAYLOAD, "context_window": {
+            "used_percentage": used, "total_input_tokens": 202_000,
+            "context_window_size": 1_000_000}}
+        config = Config(fields=["agents"], theme="plain", bars=[], **options)
+        return build(payload, DEMO_NOW, config, One(model)).splitlines()[-1]
+
+    assert "20% (202k/1.0M)" in row("claude-sonnet-5-5", 51, colors=False)
+    assert "\033[33m20%" in row("claude-sonnet-5-5", 51)  # 51% of the auto-compact window
+    assert "\033[32m20%" in row("claude-sonnet-5-5", 20)
+    assert "\033[31m101%" in row("claude-haiku-4-5-20251001", 51)
+    assert "context: " in row("other-model", 51) and "%" not in row("other-model", 51, colors=False)
+
+
+def test_context_tokens_adds_up_the_last_call(tmp_path):
+    import json as _json
+    from claude_statusline.cache import context_tokens
+    path = tmp_path / "a.jsonl"
+    path.write_text("".join(_json.dumps({
+        "type": "assistant", "timestamp": "2026-11-15T12:00:00Z",
+        "message": {"id": key, "model": "claude-sonnet-5-5", "usage": {
+            "input_tokens": 2, "cache_read_input_tokens": read,
+            "cache_creation_input_tokens": 30, "output_tokens": 9}}}) + "\n"
+        for key, read in (("m1", 100), ("m2", 5000))))
+    assert context_tokens(str(path)) == 5032

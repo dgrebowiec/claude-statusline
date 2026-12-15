@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+- `agents` rows show how full each subagent's context is: bar, percent, tokens / window, coloured like the main context field.
+- Agent panel (Claude Code before 2.1.325): model and effort use the fill colours too.
+- Context: the percentage matches the tokens shown next to it again. Claude Code now counts `used_percentage` against the auto-compact window (about 400K on 1M models), which gave `51% (202k/1.0M)`; now `20% (202k/1.0M) auto-compact: 51%`. Colour and warnings follow the auto-compact share.
+
 ## 1.3.1
 - Model and effort coloured from cheap to dear on the five fill colours: the model by its input price (Haiku green, Sonnet yellow, Opus orange, Fable red), the effort by level (`low` green, `medium` yellow, `high` orange, `xhigh` red, `max` maroon); in the agent rows too. Fill colours off (`config --level-colors off`, key `f`) keeps the fixed cyan and magenta.
 - Filled themes (`slant`, `blocks`, `fade`) draw the effort in a block of its own next to the model, so each shows its colour.
