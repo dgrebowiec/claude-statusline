@@ -9,13 +9,13 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .pricing import weighted
 from .samples import Samples
-from .transcript import usage_record
+from .transcript import is_compaction, prompt_time, usage_record
 
-INDEX_VERSION = 2  # bump when the weights change: the index stores weighted tokens
+INDEX_VERSION = 4  # bump when the weights or the fields of an entry change: both are stored
 MAX_HOURS = 168    # the longest window; older files are dropped from the index
 
 def window_start(hours: int, now: float, resets_at: Optional[float] = None) -> float:
@@ -52,6 +52,8 @@ def _recent_transcripts(projects_dir: str, since_ts: float) -> Iterator[Tuple[st
 def _read_new(path: str, entry: Dict) -> bool:
     """Add calls written after entry["offset"] to entry["calls"]; True when anything was read.
 
+    entry["prompt"] becomes the time of the user's last message, when there is one in the new part;
+    entry["compactions"] grows by the compactions (`compact_boundary` records) in the new part.
     The last record of a message wins, as in claude-token-report. A line still being written
     (no newline yet) is left for the next run.
     """
@@ -67,7 +69,11 @@ def _read_new(path: str, entry: Dict) -> bool:
     calls = entry["calls"]
     for line in data[:end].decode("utf-8", errors="replace").splitlines():
         rec = usage_record(line)
-        if rec is None or rec["key"] is None:
+        if rec is None:
+            entry["compactions"] += is_compaction(line)
+            entry["prompt"] = prompt_time(line) or entry["prompt"]
+            continue
+        if rec["key"] is None:
             continue
         calls[rec["key"]] = [rec["time"].timestamp(), weighted(rec["usage"], rec["model"])]
     entry["offset"] += end
@@ -75,7 +81,7 @@ def _read_new(path: str, entry: Dict) -> bool:
 
 
 def load_index(projects_dir: str, cache_dir: Path, now: float) -> Dict[str, Dict]:
-    """path -> {"offset", "size", "calls"} for transcripts of the last MAX_HOURS, brought up to date."""
+    """path -> {"offset", "size", "calls", "prompt", "compactions"} for transcripts of the last MAX_HOURS, brought up to date."""
     index_file = cache_dir / "index.json"
     try:
         data = json.loads(index_file.read_text(encoding="utf-8"))
@@ -87,7 +93,8 @@ def load_index(projects_dir: str, cache_dir: Path, now: float) -> Dict[str, Dict
     for path, size in _recent_transcripts(projects_dir, now - MAX_HOURS * 3600):
         entry = files.get(path)
         if entry is None or size < entry["offset"]:  # new, or rewritten from scratch
-            entry = {"offset": 0, "size": -1, "calls": {}}
+            entry = {"offset": 0, "size": -1, "calls": {}, "prompt": None,
+                     "compactions": 0}
         if entry["size"] != size:
             changed |= _read_new(path, entry)
             entry["size"] = size
@@ -175,6 +182,59 @@ def share_numbers(transcript: str, hours: int, limit_used_pct: float, projects_d
     if limit_used_pct > points[-1][1]:
         points.append((now, limit_used_pct))
     return attributed_share(calls, points), session_wt, window_wt
+
+
+def _session_calls(transcript: str, index: Dict[str, Dict],
+                   since_ts: float) -> Dict[str, Tuple[float, float, bool]]:
+    """key -> (time, weighted tokens, made by a subagent) of the session's calls since since_ts.
+
+    A call found in both the main transcript and a subagent's belongs to the main one.
+    """
+    calls: Dict[str, Tuple[float, float, bool]] = {}
+    for path in sorted(session_paths(transcript, index), key=lambda p: p == transcript):
+        for key, (t, w) in index[path]["calls"].items():
+            calls[key] = (t, w, path != transcript)
+    return {key: call for key, call in calls.items() if call[0] >= since_ts}
+
+
+def _part_of_session(calls: Iterable[Tuple[float, float, bool]], session_pct: float,
+                     counts: Callable[[float, bool], bool]) -> Optional[float]:
+    """Points of the limit behind the calls that count (by time and whether a subagent made them).
+
+    The session's share (`session_pct`, from share_numbers) is split by weighted tokens: the
+    readings of the limit are too coarse to measure a few calls directly.
+    """
+    calls = list(calls)
+    part = sum(w for t, w, by_agent in calls if counts(t, by_agent))
+    return session_pct * part / sum(w for _, w, _ in calls) if part > 0 else None
+
+
+def prompt_share(transcript: str, index: Dict[str, Dict], session_pct: float,
+                 since_ts: float) -> Optional[float]:
+    """Points of the limit used since the user's last message, subagents included.
+
+    Only calls since since_ts, the start of the limit window, count. None without a message
+    or without calls after it.
+    """
+    asked = (index.get(transcript) or {}).get("prompt")
+    if asked is None:
+        return None
+    return _part_of_session(_session_calls(transcript, index, since_ts).values(), session_pct,
+                            lambda t, by_agent: t >= asked)
+
+
+def agents_share(transcript: str, index: Dict[str, Dict], session_pct: float,
+                 since_ts: float) -> Optional[float]:
+    """Points of the limit used by the session's subagents since since_ts, the start of the limit
+    window; None when they made no calls in it."""
+    return _part_of_session(_session_calls(transcript, index, since_ts).values(), session_pct,
+                            lambda t, by_agent: by_agent)
+
+
+def compactions(transcript: str, index: Dict[str, Dict]) -> Optional[int]:
+    """How many times the session was compacted; None when its transcript is not in the index."""
+    entry = index.get(transcript)
+    return None if entry is None else entry["compactions"]
 
 
 def session_share(transcript: str, hours: int, limit_used_pct: float, projects_dir: str,

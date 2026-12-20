@@ -7,18 +7,24 @@ from typing import Any, Dict, List, Optional
 
 from .themes import BAR_NAMES, DEFAULT_BAR, DEFAULT_THEME, THEME_NAMES
 
-FIELDS = ("model", "effort", "skill", "context", "cache", "5h", "7d", "share", "cacheio", "agents")
+FIELDS = ("model", "effort", "skill", "context", "compactions", "cache", "5h", "7d", "share", "prompt",
+          "cacheio", "git", "agents")
+# What a field tells and, where that is not plain, how it looks on the line. At most 62 characters:
+# the configurator shows them whole on 80 columns.
 FIELD_DESCRIPTIONS = {
     "model": "model name",
-    "effort": "effort level",
-    "skill": "the skill invoked last in this session",
-    "context": "context window: bar, percent, size",
-    "cache": "prompt cache tier and expiry time",
-    "5h": "5-hour plan limit",
-    "7d": "7-day plan limit",
-    "share": "this session's share of the limits",
-    "cacheio": "tokens read from and written to the cache by the last call",
-    "agents": "subagents at work, each on a row of its own",
+    "effort": "effort level, next to the model",
+    "skill": "the skill used last in this session",
+    "context": "how full the context is, up to the auto-compact point",
+    "cache": "prompt cache: its type (1h or 5m) and when it expires",
+    "5h": "5-hour limit: used so far (time of the reset)",
+    "7d": "7-day limit: used so far (time of the reset)",
+    "share": "this session's part of the 5h and 7d limits, with subagents",
+    "prompt": "last msg ~2%: part of the 5h limit your last message used",
+    "compactions": "compacted 2×: how many times this session was compacted",
+    "git": "⎇ main ±5: branch and number of changed files",
+    "cacheio": "tokens the last call read from and wrote to the cache",
+    "agents": "a row for each subagent at work",
 }
 AGENT_FIELDS = ("time", "tokens", "model", "effort", "skill", "cache", "share")
 AGENT_FIELD_DESCRIPTIONS = {
@@ -30,13 +36,17 @@ AGENT_FIELD_DESCRIPTIONS = {
     "cache": "prompt cache tier and expiry time",
     "share": "its share of the 5-hour limit",
 }
-# Fields that fill up towards a limit: each can show a progress bar.
-BAR_FIELDS = ("context", "5h", "7d")
-DEFAULT_BARS = ["context", "5h", "7d"]
-# With two rows: the session on the first one, the plan limits on the second.
-SECOND_ROW_FIELDS = ("5h", "7d", "share")
+# Shown only while there is something to warn about; each one is switched on separately.
+WARNINGS = ("pace", "cache", "jump")
+WARNING_DESCRIPTIONS = {
+    "pace": "▲ out ~14:20: when a limit runs out, if well before its reset",
+    "cache": "a large context's cache is about to expire or has expired",
+    "jump": "+38k in one step: the context grew by more than 20k tokens",
+}
+# On the second row, with two rows, unless the settings say otherwise (Config.line2).
+SECOND_ROW_FIELDS = ("5h", "7d", "share", "prompt")
 ROW_COUNTS = (1, 2)
-LEVELS = ("minimal", "normal", "detailed")
+LEVELS = ("minimal", "normal")
 DEFAULT_FIELDS = ["model", "effort", "skill", "context", "cache", "5h", "7d", "share", "cacheio"]
 DEFAULT_SEPARATOR = " | "
 
@@ -50,19 +60,32 @@ class Config:
     agent_fields: List[str] = field(default_factory=lambda: list(AGENT_FIELDS))
     theme: str = DEFAULT_THEME
     bar: str = DEFAULT_BAR
-    bars: List[str] = field(default_factory=lambda: list(DEFAULT_BARS))  # fields with a bar
+    bars: bool = True  # progress bars on context, 5h and 7d; the minimal level shows none
     level_colors: bool = True  # green / yellow / red by how full a field is
-    rows: int = 2  # 2: session on the first row, plan limits on the second
+    rows: int = 2
+    # The fields that go to the second row when there are two, hidden ones included: each keeps its
+    # place while it is off or everything is on one row.
+    line2: List[str] = field(default_factory=lambda: list(SECOND_ROW_FIELDS))
+    warnings: List[str] = field(default_factory=list)  # names from WARNINGS that may show up
 
-    def has_bar(self, name: str) -> bool:
-        return name in self.bars and self.level != "minimal"
+    def has_bars(self) -> bool:
+        return self.bars and self.level != "minimal"
+
+    def line_of(self, name: str) -> int:
+        """1 or 2: the row a field is drawn on (`agents` has rows of its own)."""
+        return 2 if self.rows == 2 and name in self.line2 else 1
+
+    def put_on_line(self, name: str, line: int) -> None:
+        """Chooses the field's row among two; FIELDS order, so that equal choices compare equal."""
+        chosen = set(self.line2) - {name} | ({name} if line == 2 else set())
+        self.line2 = [field_name for field_name in FIELDS if field_name in chosen]
 
     def to_dict(self) -> Dict[str, Any]:
         return {"level": self.level, "fields": list(self.fields), "theme": self.theme, "bar": self.bar,
-                "bars": list(self.bars), "level_colors": self.level_colors,
-                "rows": self.rows,
+                "bars": self.bars, "level_colors": self.level_colors,
+                "rows": self.rows, "line2": list(self.line2),
                 "separator": self.separator, "colors": self.colors,
-                "agent_fields": list(self.agent_fields)}
+                "agent_fields": list(self.agent_fields), "warnings": list(self.warnings)}
 
 
 def config_path() -> Path:
@@ -86,10 +109,12 @@ def from_dict(data: Any) -> Config:
         if name in AGENT_FIELDS and name not in agent_fields:
             agent_fields.append(name)
     bars = data.get("bars")
-    if isinstance(bars, list):  # an empty list is valid: no bars at all
-        bars = [name for name in BAR_FIELDS if name in bars]
-    else:
-        bars = list(DEFAULT_BARS)
+    if isinstance(bars, list):  # 1.4.0 and before: a list of the fields with a bar
+        bars = bool(bars)
+    warnings = data.get("warnings")  # missing in files saved by 1.4.0 and before: none
+    line2 = data.get("line2")  # missing in files saved by 1.4.0 and before: the plan limits
+    if not isinstance(line2, list):
+        line2 = SECOND_ROW_FIELDS
     level_colors = data.get("level_colors")
     separator = data.get("separator")
     colors = data.get("colors")
@@ -102,9 +127,11 @@ def from_dict(data: Any) -> Config:
         agent_fields=agent_fields or list(AGENT_FIELDS),
         theme=theme if theme in THEME_NAMES else DEFAULT_THEME,
         bar=data.get("bar") if data.get("bar") in BAR_NAMES else DEFAULT_BAR,
-        bars=bars,
+        bars=bars if isinstance(bars, bool) else True,
         level_colors=level_colors if isinstance(level_colors, bool) else True,
         rows=data.get("rows") if data.get("rows") in ROW_COUNTS else 2,
+        line2=[name for name in FIELDS if name in line2 and name != "agents"],
+        warnings=[name for name in WARNINGS if name in warnings] if isinstance(warnings, list) else [],
     )
 
 

@@ -39,19 +39,18 @@ def test_render_context_and_no_transcript(tmp_path):
     line = _render(tmp_path, _payload())
     assert line.startswith("Opus | ")
     assert "42%" in line
-    assert "(42k/1.0M)" in line
+    assert "42% (42k/100k)" in line
     assert line.endswith(" | cache: none")
 
 
 def test_render_thresholds(tmp_path):
-    assert "! high" in _render(tmp_path, _payload(pct=60))
-    assert "FULL" in _render(tmp_path, _payload(pct=80))
-    assert "high" not in _render(tmp_path, _payload(pct=40))
+    assert "!! /compact" in _render(tmp_path, _payload(pct=75))
+    assert "!!" not in _render(tmp_path, _payload(pct=74))
 
 
 def test_render_shows_effort_next_to_model(tmp_path):
     line = _render(tmp_path, _payload(effort={"level": "high"}))
-    assert line.startswith("Opus (effort: high) | ")
+    assert line.startswith("Opus (high) | ")
     assert _render(tmp_path, _payload()).startswith("Opus | ")
 
 
@@ -68,8 +67,8 @@ def test_render_limits_show_reset_clock(tmp_path):
         "seven_day": {"used_percentage": 18.2, "resets_at": NOW + 300000},
     })
     line = _render(tmp_path, payload)
-    assert f"5h: 63% (reset {five_h})" in line
-    assert f"7d: 18% (reset {seven_d.strftime('%d.%m %H:%M')})" in line
+    assert f"5h [######----] 63% ({five_h})" in line
+    assert f"18% ({seven_d.strftime('%d.%m %H:%M')})" in line
 
 
 def test_render_cache_shows_absolute_expiry(tmp_path):
@@ -80,9 +79,9 @@ def test_render_cache_shows_absolute_expiry(tmp_path):
                                                 "usage": usage}}
     transcript = tmp_path / "s.jsonl"
     transcript.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    expected = datetime.datetime.fromtimestamp(NOW - 60 + 3600).strftime("%H:%M:%S")
+    expected = datetime.datetime.fromtimestamp(NOW - 60 + 3600).strftime("%H:%M")
     line = _render(tmp_path, _payload(transcript_path=str(transcript)))
-    assert f"cache 1h: until {expected}" in line
+    assert f"cache 1h until {expected}" in line
 
 
 def test_render_survives_missing_transcript(tmp_path):
@@ -107,11 +106,11 @@ def test_model_and_effort_coloured_from_cheap_to_dear(tmp_path, monkeypatch):
                                   "effort": {"level": effort}})
 
     assert "\033[1;32mM" in line("claude-haiku-5-5", "low")        # cheap: green
-    assert "\033[32m(effort: low)" in line("claude-haiku-5-5", "low")
+    assert "\033[32m(low)" in line("claude-haiku-5-5", "low")
     assert "\033[1;38;5;208mM" in line("claude-opus-5-5", "xhigh")  # dear: orange
-    assert "\033[31m(effort: xhigh)" in line("claude-opus-5-5", "xhigh")
+    assert "\033[31m(xhigh)" in line("claude-opus-5-5", "xhigh")
     assert "\033[1;31mM" in line("claude-fable-5-2", "max")         # dearest: red
-    assert "\033[38;5;88m(effort: max)" in line("claude-fable-5-2", "max")
+    assert "\033[38;5;88m(max)" in line("claude-fable-5-2", "max")
 
 
 def test_model_colour_fixed_without_fill_colours(tmp_path, monkeypatch):
@@ -119,7 +118,7 @@ def test_model_colour_fixed_without_fill_colours(tmp_path, monkeypatch):
     payload = {"model": {"id": "claude-fable-5-2", "display_name": "M"}, "effort": {"level": "max"}}
     line = render(payload, now=NOW, projects_dir=tmp_path / "p", cache_dir=tmp_path / "c",
                   config=Config(level_colors=False))
-    assert "\033[1;36mM" in line and "\033[1;95m(effort: max)" in line
+    assert "\033[1;36mM" in line and "\033[1;95m(max)" in line
 
 
 def test_filled_theme_gives_effort_a_block_of_its_own(tmp_path, monkeypatch):
@@ -128,7 +127,7 @@ def test_filled_theme_gives_effort_a_block_of_its_own(tmp_path, monkeypatch):
     line = render(payload, now=NOW, projects_dir=tmp_path / "p", cache_dir=tmp_path / "c",
                   config=Config(theme="slant"))
     assert "\033[48;5;28;38;5;231m M " in line              # model block: green (cheap)
-    assert "\033[48;5;88;38;5;231m effort: max " in line   # effort block: maroon (max)
+    assert "\033[48;5;88;38;5;231m max " in line   # effort block: maroon (max)
 
 
 def test_stdin_garbage_does_not_crash(monkeypatch, capsys):
@@ -207,21 +206,20 @@ def test_render_respects_fields_order_and_separator(tmp_path):
     config = Config(level="normal", fields=["5h", "model"], separator=" · ")
     line = render(_payload(rate_limits={"five_hour": {"used_percentage": 10}}), now=NOW,
                   projects_dir=tmp_path / "p", cache_dir=tmp_path / "c", config=config)
-    assert line.startswith("5h: 10%")
+    assert line.startswith("5h [#---------] 10%")
     assert line.endswith("Opus")
     assert " · " in line and " | " not in line
 
 
-def test_minimal_is_shorter_than_detailed(tmp_path):
+def test_minimal_is_shorter_than_normal(tmp_path):
     from claude_statusline.render import render as render_fn
     payload = _payload(rate_limits={"five_hour": {"used_percentage": 63.4,
                                                   "resets_at": NOW + 9000}})
     common = dict(now=NOW, projects_dir=tmp_path / "p", cache_dir=tmp_path / "c")
     minimal = render_fn(payload, config=Config(level="minimal"), **common)
-    detailed = render_fn(payload, config=Config(level="detailed"), **common)
-    assert len(minimal) < len(detailed)
-    assert "5h: 63%" in minimal and "(reset" not in minimal
-    assert "left)" in detailed  # detailed shows tokens left in the context
+    normal = render_fn(payload, config=Config(), **common)
+    assert len(minimal) < len(normal)
+    assert minimal == "Opus | ctx 42% | cache: none | 5h 63%"
 
 
 def test_effort_field_can_be_turned_off_or_shown_alone(tmp_path):
@@ -255,8 +253,6 @@ def test_cacheio_shows_reads_and_writes_of_last_call(tmp_path):
     assert normal == "cache read 118k, write 4k"
     minimal = render(payload, config=Config(level="minimal", fields=fields), **common)
     assert minimal == "r 118k w 4k"
-    detailed = render(payload, config=Config(level="detailed", fields=fields), **common)
-    assert detailed == "cache read 118,432, write 4,120 tokens in the last call"
 
 
 def test_cacheio_none_without_transcript(tmp_path):
@@ -318,7 +314,7 @@ def test_subagent_lines_give_each_task_its_share(tmp_path):
     content = rows[0]["content"]
     assert len(content) == 90
     assert content.startswith("wykonawca  Kompiluję ")
-    assert content.endswith("6m 15s · ↓ 59.3k tokens · Opus 5 (effort: high) · 5h ~10.0%")
+    assert content.endswith("6m 15s · ↓ 59.3k tokens · Opus 5 (high) · 5h ~10.0%")
 
 
 def test_subagent_row_cuts_the_description_to_fit():
@@ -332,45 +328,8 @@ def test_agent_panel_fields_choose_and_order_the_right_part():
     args = (NOW, NOW - 60, 2000, "claude-sonnet-5-5", "high", ("5m", NOW + 60), 1.5, False)
     assert right_part(["share", "model"], *args) == "5h ~1.5% · Sonnet 5.5"
     assert right_part(["time", "tokens"], *args) == "1m 0s · ↓ 2.0k tokens"
-    assert right_part(["model", "effort"], *args) == "Sonnet 5.5 (effort: high)"
+    assert right_part(["model", "effort"], *args) == "Sonnet 5.5 (high)"
     assert right_part(["effort", "share"], *args) == "effort: high · 5h ~1.5%"
-
-
-def test_configurator_hides_agent_panel_fields_while_it_is_off():
-    from claude_statusline.configure import Editor
-    editor = Editor(Config())
-    switch = editor.row_index("agent")
-    assert editor._total() == switch + 1  # the on/off row is the last one
-    assert not any("Agent panel preview" in line for line in editor.screen(120))
-    assert any("fixed 5\u00a0s timer" in line for line in editor.screen(120))
-    assert editor.handle_line("a1", input) is None and editor.message == "no field 1"
-    editor.cursor = switch
-    editor.handle_key("space", input)
-    assert editor.agent_panel and editor._total() == switch + 1 + len(editor.agent_order)
-    editor.cursor = editor._total() - 1
-    editor.handle_key("a", input)
-    assert not editor.agent_panel and editor.cursor == switch
-
-
-def test_configurator_saves_the_agent_panel_switch(tmp_path):
-    from claude_statusline.configure import run
-    settings = tmp_path / "settings.json"
-    answers = iter(["a", "w"])
-    run(tmp_path / "c.json", ask=lambda prompt: next(answers), out=lambda s: None,
-        settings_path=settings)
-    assert "subagent" in json.loads(settings.read_text(encoding="utf-8"))["subagentStatusLine"]["command"]
-
-
-def test_configurator_edits_agent_panel_fields_separately():
-    from claude_statusline.configure import Editor
-    editor = Editor(Config(), agent_panel=True)
-    first = editor.row_index("agent") + 1  # first agent panel row, below its on/off row
-    editor.cursor = first
-    editor.toggle()
-    assert "time" not in editor.config.agent_fields and "model" in editor.config.fields
-    editor.move(1)
-    assert editor.agent_order[:2] == ["tokens", "time"] and editor.cursor == first + 1
-    assert any("Agent panel preview" in line for line in editor.screen(120))
 
 
 def test_bare_command_in_a_terminal_opens_the_configurator(monkeypatch):
@@ -394,6 +353,22 @@ def test_context_percentage_matches_the_tokens(tmp_path):
     payload = _payload(pct=51)
     payload["context_window"]["total_input_tokens"] = 202_000
     out = _render(tmp_path, payload)
-    assert "20% (202k/1.0M) auto-compact: 51% ! high" in out
-    payload["context_window"]["used_percentage"] = 20
-    assert "auto-compact" not in _render(tmp_path, payload)
+    assert "51% (202k/400k)" in out
+    payload["context_window"]["used_percentage"] = 20  # auto-compact off: the whole window
+    assert "20% (202k/1.0M)" in _render(tmp_path, payload)
+
+
+def test_auto_compact_window_is_steady_and_not_guessed_too_early():
+    from claude_statusline.render import auto_compact_window
+    for pct in range(10, 101):  # the percentage comes rounded or cut to a whole number
+        for tokens in (4000 * pct, 4000 * pct + 1900, 4000 * pct - 1900):
+            assert auto_compact_window(tokens, 1_000_000, pct) == 400_000, (pct, tokens)
+        assert auto_compact_window(10_000 * pct, 1_000_000, pct) == 1_000_000
+    assert auto_compact_window(20_000, 1_000_000, 5) is None
+    assert auto_compact_window(5_000, 1_000_000, 1) is None
+
+
+def test_context_shows_only_tokens_while_the_window_is_unknown(tmp_path):
+    payload = _payload(pct=5)
+    payload["context_window"]["total_input_tokens"] = 20_000
+    assert "5% (20k)" in _render(tmp_path, payload)

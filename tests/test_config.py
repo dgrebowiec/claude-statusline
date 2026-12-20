@@ -35,20 +35,18 @@ def test_configurator_toggle_move_level_and_save(tmp_path):
     path = tmp_path / "c.json"
     answers = iter(["1", "d1", "l", "w"])  # hide model, move it down, level, save
     out = []
-    saved = run(path, ask=lambda prompt: next(answers), out=out.append,
-                settings_path=tmp_path / "settings.json")
+    saved = run(path, ask=lambda prompt: next(answers), out=out.append)
     assert saved == path
     cfg = config_module.load(path)
     assert "model" not in cfg.fields
     assert cfg.fields[0] == "effort"  # model (hidden) moved below effort
-    assert cfg.level == "detailed"
+    assert cfg.level == "minimal"
 
 
 def test_configurator_quit_does_not_save(tmp_path):
     path = tmp_path / "c.json"
     answers = iter(["1", "q"])
-    assert run(path, ask=lambda prompt: next(answers), out=lambda s: None,
-               settings_path=tmp_path / "settings.json") is None
+    assert run(path, ask=lambda prompt: next(answers), out=lambda s: None) is None
     assert not path.exists()
 
 
@@ -59,7 +57,7 @@ def test_configurator_keeps_at_least_one_field():
 
 
 def test_configurator_separator_and_reset():
-    cfg = RealConfig()
+    cfg = RealConfig(theme="plain")
     apply(cfg, "s", ask=lambda prompt: " · ", out=lambda s: None)
     assert cfg.separator == " · "
     apply(cfg, "r", ask=input, out=lambda s: None)
@@ -103,6 +101,11 @@ def test_cli_preview_prints_a_line(monkeypatch, capsys, tmp_path):
 from claude_statusline.configure import Editor, decode_key  # noqa: E402
 
 
+def _details(config):
+    """The editor on its second screen, where the settings are."""
+    return Editor(config, view="details")
+
+
 def _press(editor, *keys, ask=lambda prompt: ""):
     result = None
     for key in keys:
@@ -117,42 +120,62 @@ def test_decode_key_arrows_and_specials():
     assert decode_key(" ") == "space"
     assert decode_key("\n") == "enter"
     assert decode_key("q") == "q"
+    assert decode_key("\t") == "tab" and decode_key("\x1b[Z") == "shift-tab"
     assert decode_key("\x1b[99~") == ""
 
 
-def test_editor_toggle_keeps_row_and_cursor_in_place():
-    editor = Editor(Config())
+def test_editor_hides_a_field_and_shows_it_again_in_its_place():
+    editor = _details(Config())
     order_before = list(editor.order)
     _press(editor, "down", "space")  # hide "effort"
-    assert "effort" not in editor.config.fields
-    assert editor.order == order_before and editor.cursor == 1
+    assert "effort" not in editor.config.fields and editor.order == order_before
+    assert editor.current() == ("field", "effort")  # the cursor follows it to the Off group
     _press(editor, "space")  # show it again: back in the same place
     assert editor.config.fields == Config().fields
     assert editor.order == order_before and editor.cursor == 1
 
 
-def test_editor_can_move_a_hidden_field_and_it_keeps_its_place():
+def test_text_mode_can_move_a_hidden_field_and_it_keeps_its_place():
     editor = Editor(Config())
-    _press(editor, "space")  # hide "model" (row 1)
-    _press(editor, "d", "d")  # move it below "skill" while hidden
-    assert editor.order[:3] == ["effort", "skill", "model"] and editor.cursor == 2
-    _press(editor, "space")  # turn it back on
+    for command in ("1", "d1", "d2"):  # hide "model", move it below "skill" while hidden
+        assert editor.handle_line(command, input) is None and editor.message == ""
+    assert editor.order[:3] == ["effort", "skill", "model"]
+    editor.handle_line("3", input)  # turn it back on
     assert editor.config.fields[:3] == ["effort", "skill", "model"]
 
 
 def test_editor_move_and_level_with_arrows():
-    editor = Editor(Config())
+    editor = _details(Config())
     _press(editor, "d")  # move "model" down
     assert editor.config.fields[:2] == ["effort", "model"]
     assert editor.cursor == 1
+    editor.goto("level")
     _press(editor, "right")
-    assert editor.config.level == "detailed"
-    _press(editor, "left", "left")
     assert editor.config.level == "minimal"
+    _press(editor, "left")
+    assert editor.config.level == "normal"
+
+
+def test_editor_moves_a_field_along_its_line_then_to_the_other_one():
+    editor = _details(Config(rows=2, fields=["model", "5h", "context", "7d"]))
+    assert editor.groups()[:2] == [("Line 1", ["model", "context"]), ("Line 2", ["5h", "7d"])]
+    _press(editor, "d")  # over the limits of the other line
+    assert editor.config.fields == ["context", "5h", "model", "7d"] and editor.cursor == 1
+    _press(editor, "d")  # from the end of line 1 to the start of line 2
+    assert editor.groups()[:2] == [("Line 1", ["context"]), ("Line 2", ["model", "5h", "7d"])]
+    assert editor.current() == ("field", "model") and editor.message == ""
+    _press(editor, "u")  # and back
+    assert editor.groups()[:2] == [("Line 1", ["context", "model"]), ("Line 2", ["5h", "7d"])]
+    editor.goto("field", "7d")
+    _press(editor, "d")
+    assert "already last" in editor.message
+    editor.goto("field", "git")
+    _press(editor, "u")
+    assert "show the field first" in editor.message
 
 
 def test_editor_separator_presets_and_custom():
-    editor = Editor(Config())
+    editor = _details(Config())
     _press(editor, "s")
     assert editor.config.separator == " · "
     _press(editor, "S", ask=lambda prompt: " >> ")
@@ -160,26 +183,28 @@ def test_editor_separator_presets_and_custom():
 
 
 def test_editor_quit_asks_twice_when_dirty():
-    editor = Editor(Config())
+    editor = _details(Config())
     assert _press(editor, "q") == "quit"  # nothing changed: quits at once
-    editor = Editor(Config())
+    editor = _details(Config())
     _press(editor, "c")
     assert _press(editor, "q") is None and "unsaved" in editor.message
+    assert "unsaved" in editor.screen(80, 23)[-1]
     assert _press(editor, "q") == "quit"
 
 
-def test_editor_enter_saves_and_digits_toggle():
+def test_editor_enter_saves_and_numbers_toggle_in_text_mode():
     editor = Editor(Config())
-    assert _press(editor, "8") is None  # toggle field 8 ("share")
+    assert editor.handle_line("8", input) is None  # toggle field 8 ("share")
     assert "share" not in editor.config.fields
     assert _press(editor, "enter") == "save"
+    assert _press(_details(Config()), "enter") == "save"
 
 
 def test_editor_screen_shows_preview_and_cursor():
-    editor = Editor(Config())
-    lines = editor.screen(100)
-    assert any("Opus 5.5" in line for line in lines)
-    assert any("\033[7m" in line for line in lines)  # highlighted row
+    for editor in (Editor(Config()), _details(Config())):
+        lines = editor.screen(100)
+        assert any("Opus 5.5" in line for line in lines)
+        assert any("\033[7m" in line for line in lines)  # highlighted row
 
 
 # --- themes ---
@@ -196,7 +221,7 @@ def test_unknown_theme_falls_back_to_the_default():
 
 def test_new_installs_get_the_slant_look():
     config = RealConfig()
-    assert (config.theme, config.rows, config.bars) == ("slant", 2, ["context", "5h", "7d"])
+    assert (config.theme, config.rows, config.bars) == ("slant", 2, True)
     assert config.level_colors and "cacheio" in config.fields and "agents" not in config.fields
 
 
@@ -209,7 +234,6 @@ def test_every_theme_renders_and_keeps_the_text():
 def test_filled_themes_colour_the_background_by_state():
     line = preview(Config(theme="blocks"))
     assert "\033[48;5;178" in line  # 5h at 72%: yellow block
-    assert "\033[48;5;106" in line  # context at 42%: yellow-green block
     assert "\033[48;5;160" in line  # 7d at 96%: red block
     assert "\033[32m" not in line   # text inside the blocks is not coloured on its own
 
@@ -226,25 +250,30 @@ def test_boxes_draw_three_rows_of_equal_width():
 
 
 def test_editor_picks_themes_with_space_arrows_and_t():
-    editor = Editor(Config())
-    editor.cursor = editor.row_index("theme", "slant")
+    editor = _details(Config())
+    editor.goto("theme")
     _press(editor, "space")
+    assert editor.config.theme == "blocks"
+    _press(editor, "right", "right")
+    assert editor.config.theme == "fade" and editor.current() == ("theme", None)
+    _press(editor, "left")
     assert editor.config.theme == "slant"
-    _press(editor, "right")
-    assert editor.config.theme == "fade" and editor.current() == ("theme", "fade")
-    _press(editor, "t")
+    _press(editor, "t", "t")
     assert editor.config.theme == "boxes"
     assert editor.handle_line("t1", input) is None and editor.config.theme == "plain"
     assert editor.handle_line("t99", input) is None and editor.message == "no theme 99"
 
 
-def test_separator_row_only_in_plain_theme():
-    editor = Editor(Config())
+def test_separator_is_offered_only_where_it_is_drawn():
+    editor = _details(Config())
+    editor.goto("separator")
+    assert any('" | "' in line for line in editor.screen(100))
+    _press(editor, "t")  # blocks: the row goes, the cursor stays on the page
+    assert ("separator", None) not in editor.rows() and editor.current() == editor.rows()[-1]
+    _press(editor, "s")
+    assert editor.config.separator == " | " and "plain theme" in editor.message
+    _press(editor, "c")  # without colours it looks like plain
     assert ("separator", None) in editor.rows()
-    editor.cursor = editor.row_index("colors")
-    editor.set_theme("slant")
-    assert ("separator", None) not in editor.rows() and editor.current() == ("colors", None)
-    assert "Separator" not in "\n".join(editor.screen(100))
 
 
 def test_progress_bar_styles():
@@ -257,9 +286,9 @@ def test_progress_bar_styles():
     line = preview(Config(theme="plain", fields=["context"], colors=False, bar="line"))
     assert "━" in line and "[" not in line
     assert from_dict({"bar": "nope"}).bar == "auto" and from_dict({"bar": "dots"}).bar == "dots"
-    editor = Editor(Config())
-    editor.cursor = editor.row_index("bar", "line")
-    _press(editor, "space")
+    editor = _details(Config())
+    editor.goto("bar")
+    _press(editor, "left")
     assert editor.config.bar == "line"
     _press(editor, "b")
     assert editor.config.bar == "auto"
@@ -267,20 +296,20 @@ def test_progress_bar_styles():
 
 
 def test_editor_appearance_rows_change_with_arrows():
-    editor = Editor(Config())
-    editor.cursor = editor.row_index("separator")
+    editor = _details(Config())
+    editor.goto("separator")
     _press(editor, "right")
     assert editor.config.separator == " · "
-    editor.cursor = editor.row_index("colors")
+    editor.goto("colors")
     _press(editor, "space")
     assert editor.config.colors is False
 
 
 def test_editor_screen_scrolls_to_keep_the_cursor_in_view():
-    editor = Editor(Config(), agent_panel=True)
-    editor.cursor = editor._total() - 1
-    lines = editor.screen(100, 30)
-    assert len(lines) <= 30
+    editor = _details(Config(theme="boxes"))
+    editor.cursor = len(editor.rows()) - 1
+    lines = editor.screen(100, 20)
+    assert len(lines) <= 20
     assert any("▲ more" in line for line in lines)
     assert any("▸" in line for line in lines)
 
@@ -288,22 +317,22 @@ def test_editor_screen_scrolls_to_keep_the_cursor_in_view():
 # --- progress bars on the limits, fill colours ---
 
 def test_bars_and_level_colors_defaults_and_parsing():
-    assert RealConfig().bars == ["context", "5h", "7d"] and RealConfig().level_colors is True
-    assert from_dict({"bars": []}).bars == []  # no bars at all is a valid choice
-    assert from_dict({"bars": ["7d", "nope", "context"]}).bars == ["context", "7d"]
+    assert RealConfig().bars is True and RealConfig().level_colors is True
+    assert from_dict({"bars": False}).bars is False
+    assert from_dict({"bars": []}).bars is False  # files of 1.4.0 and before hold a list
+    assert from_dict({"bars": ["7d", "context"]}).bars is True
     assert from_dict({"bars": "x", "level_colors": "x"}) == RealConfig()
 
 
-def test_limit_bars_follow_the_config():
-    plain = preview(Config(colors=False))
-    assert "] 42%" in plain and "5h: 72%" in plain
-    both = preview(Config(colors=False, bars=["5h", "7d"]))
-    assert "5h: [" in both and "7d: [" in both and "] 42%" not in both
-    assert "[" not in preview(Config(colors=False, level="minimal", bars=["context", "5h"]))
+def test_bars_go_on_and_off_together():
+    on, off = preview(Config(colors=False)), preview(Config(colors=False, bars=False))
+    assert on.count("[") == 3 and "] 50%" in on and "5h [" in on and "7d [" in on
+    assert "[" not in off and "5h 72%" in off
+    assert "[" not in preview(Config(colors=False, level="minimal"))
 
 
 def test_level_colors_off_paints_percentages_in_one_colour():
-    on, off = preview(Config()), preview(Config(level_colors=False))
+    on, off = preview(Config(bars=False)), preview(Config(bars=False, level_colors=False))
     assert "\033[31m" in on and "\033[33m72%" in on
     assert "\033[36m72%" in off and "\033[31m96%" not in off
 
@@ -311,34 +340,34 @@ def test_level_colors_off_paints_percentages_in_one_colour():
 def test_cli_and_editor_set_bars_and_level_colors(tmp_path, monkeypatch):
     path = tmp_path / "c.json"
     monkeypatch.setenv("CLAUDE_STATUSLINE_CONFIG", str(path))
-    cli.main(["config", "--bars", "5h,context", "--level-colors", "off"])
-    assert config_module.load(path).bars == ["context", "5h"]
+    cli.main(["config", "--bars", "off", "--level-colors", "off"])
+    assert config_module.load(path).bars is False
     assert config_module.load(path).level_colors is False
-    cli.main(["config", "--bars", "none"])
-    assert config_module.load(path).bars == []
-    editor = Editor(Config())
-    editor.cursor = editor.row_index("bar_field", "7d")
+    cli.main(["config", "--bars", "on"])
+    assert config_module.load(path).bars is True
+    editor = _details(Config())
+    editor.goto("bars")
     _press(editor, "space")
-    assert editor.config.bars == ["context", "7d"]
+    assert editor.config.bars is False
     _press(editor, "f")
     assert editor.config.level_colors is False
     _press(editor, "r")
-    assert editor.config.bars == ["context", "5h", "7d"] and editor.config.level_colors is True
+    assert editor.config.bars is True and editor.config.level_colors is True
 
 
 def test_two_rows_put_the_plan_limits_on_the_second_row(tmp_path, monkeypatch):
     assert "\n" not in preview(Config(colors=False))
     first, second = preview(Config(colors=False, rows=2)).split("\n")
-    assert "Opus 5.5" in first and "42%" in first and "cache" in first and "5h" not in first
-    assert second.startswith("5h: 72%") and "7d" in second and "session" in second
+    assert "Opus 5.5" in first and "50%" in first and "cache" in first and "5h" not in first
+    assert second.startswith("5h [") and "7d" in second and "session" in second
     only_limits = preview(Config(colors=False, rows=2, fields=["5h", "7d"]))
     assert "\n" not in only_limits  # an empty row is left out
     assert from_dict({"rows": 3}).rows == 2
     monkeypatch.setenv("CLAUDE_STATUSLINE_CONFIG", str(tmp_path / "c.json"))
     cli.main(["config", "--rows", "2"])
     assert config_module.load(tmp_path / "c.json").rows == 2
-    editor = Editor(Config())
-    editor.cursor = editor.row_index("rows")
+    editor = _details(Config())
+    editor.goto("rows")
     _press(editor, "right")
     assert editor.config.rows == 2
 
@@ -346,7 +375,7 @@ def test_two_rows_put_the_plan_limits_on_the_second_row(tmp_path, monkeypatch):
 def test_five_fill_levels_and_distinct_blocks_without_them():
     from claude_statusline.render import level
     assert [level(p) for p in (0, 25, 50, 75, 90)] == ["ok", "fair", "warn", "high", "bad"]
-    line = preview(Config(theme="slant", level_colors=False, bars=["context", "5h", "7d"]))
+    line = preview(Config(theme="slant", level_colors=False))
     for bg in (66, 30, 94):  # context, 5h, 7d: a colour of their own each
         assert f"\033[48;5;{bg};" in line
     from claude_statusline.themes import join
@@ -421,11 +450,11 @@ def test_agent_rows_show_context_coloured_like_the_main_line():
         payload = {**DEMO_PAYLOAD, "context_window": {
             "used_percentage": used, "total_input_tokens": 202_000,
             "context_window_size": 1_000_000}}
-        config = Config(fields=["agents"], theme="plain", bars=[], **options)
+        config = Config(fields=["agents"], theme="plain", bars=False, **options)
         return build(payload, DEMO_NOW, config, One(model)).splitlines()[-1]
 
-    assert "20% (202k/1.0M)" in row("claude-sonnet-5-5", 51, colors=False)
-    assert "\033[33m20%" in row("claude-sonnet-5-5", 51)  # 51% of the auto-compact window
+    assert "50% (202k/400k)" in row("claude-sonnet-5-5", 51, colors=False)
+    assert "\033[33m50%" in row("claude-sonnet-5-5", 51)  # 51% of the auto-compact window
     assert "\033[32m20%" in row("claude-sonnet-5-5", 20)
     assert "\033[31m101%" in row("claude-haiku-4-5-20251001", 51)
     assert "context: " in row("other-model", 51) and "%" not in row("other-model", 51, colors=False)

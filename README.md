@@ -3,117 +3,150 @@
 A status line for Claude Code that shows what you need to decide between `/compact`,
 `/clear` and carrying on:
 
-![The status line in the default slant theme, two rows, with the optional agents rows below](docs/images/statusline.png)
+![The status line of a new install: model, effort, context and limits on the first row, cache, session share and last message on the second](docs/images/statusline.png)
 
-The same in the `plain` theme, on one row:
+When something needs your attention, a warning shows up next to the field it belongs to:
+
+![The same status line with warnings: the context jumped, the 7-day limit runs out today, the cache is about to expire](docs/images/warnings.png)
+
+The same fields in the `plain` theme, on one row:
 
 ```
-Haiku 5.5 | [##------------------] 12% (118k/1.0M) | cache 1h: until 16:30:26 | 5h: 17% (reset 17:03) (session ~4.6%) | 7d: 96% (reset 21.10 02:53) (session ~0.5%)
+Opus 5.5 (high) | [#####-----] 50% (200k/400k) | 5h [###-------] 38% (10:30) | 7d [####------] 41% (18.01 20:20) | cache 1h until 09:40 | session 5h ~23% (agents ~8%) · 7d ~1% | last msg ~2% of 5h
 ```
-
-- **Model and effort:** model name and the effort level (`effort: high` etc.) when Claude Code reports it.
-- **Skill:** the skill invoked last in this session (`skill: plan-tracker`), by Claude or as a
-  `/command`; read from the transcript, hidden until one is used.
-- **Context:** share of the window used, tokens used / window size. When Claude Code compacts earlier than
-  at the full window (about 400K on 1M models, see `/autocompact`), `auto-compact: 51%` shows how close that
-  is. Colour and warnings (at 50% and 75%) follow the auto-compact share.
-- **Prompt cache:** tier of the last cache write (`5m` or `1h`) and time until it expires.
-- **Cache reads and writes (optional `cacheio` field):** tokens read from and written to the
-  prompt cache by the last API call, e.g. `cache read 118k, write 4k`.
-- **Agents (optional `agents` field):** each subagent still at work on a row of its own below
-  the status line: its type and task, model and effort, how full its context is, last skill and run time,
-  in the same colours as the main line. Off by default.
-- **Plan limits:** 5-hour and 7-day usage with time until reset, from Claude Code's own data.
-- **Session share:** estimate of how much of each limit this session used.
-- **Agent panel (optional, Claude Code before 2.1.325 only):** each running subagent's model, effort, last skill, prompt cache and share of the
-  5-hour limit at the end of its row in Claude Code's own list of agents (below the prompt),
-  through the `subagentStatusLine` setting. Shares, like the session's, are points of the whole
-  limit: at `5h: 50%`, `~20.7%` means 20.7 of those 50 points.
 
 It uses 0 tokens: it only reads local data and never calls the model.
 
-Colours: context and limit percentages by how full
-they are: green below 25%, yellow-green below 50%, yellow below 75%, orange below 90%, red above;
-the model and its effort on the same scale, from cheap to dear: model by input price (Haiku green,
-Sonnet yellow, Opus orange, Fable red), effort by level (`low` green, `medium` yellow,
-`high` orange, `xhigh` red, `max` maroon) (fill colours, on by default; off: `config --level-colors off`
-or key `f`: model bold cyan, effort bold bright magenta, and each of context, `5h`, `7d` gets a
-fixed colour of its own); skill lilac; cache tier blue for `1h`, magenta for `5m`; session share italic cyan; the rest dim.
-Set `NO_COLOR=1` to turn colours off.
+### Fields
+
+| Field | Shows |
+| --- | --- |
+| `model`, `effort` | model name and, when Claude Code reports it, the effort level |
+| `context` | how full the context is, tokens / window. The window is the point where Claude Code compacts by itself (about 400K on 1M models, see `/autocompact`), or the model's full window with auto-compact off. From 75% `!! /compact` advises to do it yourself at a good moment |
+| `5h`, `7d` | plan limits used so far and the time of their reset, from Claude Code's own data |
+| `cache` | prompt cache: tier of the last write (`5m` or `1h`) and when it expires |
+| `share` | estimate of this session's part of each limit, and its subagents' part of the 5-hour one: `session 5h ~23% (agents ~8%) · 7d ~1%` ([how](#how-the-session-share-is-estimated)) |
+| `prompt` | `last msg ~2% of 5h`: estimate of what your last message has used, subagents included |
+| `compactions` | `compacted 2×`: how often this session was compacted; hidden until the first time |
+| `git` | `⎇ main ±5`: branch and number of changed files; hidden outside a repository |
+| `skill` | the skill invoked last in this session, by Claude or as a `/command`; hidden until one is used |
+| `cacheio` | tokens the last API call read from and wrote to the cache: `cache read 118k, write 4k` |
+| `agents` | each subagent at work on a row of its own below: type, task, model, effort, context, last skill, run time |
+
+### Warnings
+
+They take no room until there is a reason ([thresholds](docs/references/hints.md)):
+
+| Warning | Shows |
+| --- | --- |
+| `pace` | `▲ out ~14:20` (7d: the day): at the pace so far, the limit runs out well before its reset |
+| `cache` | `cache 1h: 4m left · 200k`: a large context's cache is about to expire; afterwards `cache 1h expired · 420k: new session?` |
+| `jump` | `+38k in one step`: the context grew by more than 20k tokens in one step |
+
+### Colours
+
+Context and limits are coloured by how full they are: green below 25%, yellow-green below 50%, yellow below
+75%, orange below 90%, red above. Model and effort use the same scale from cheap to dear: the model by its input
+price (Haiku green, Sonnet yellow, Opus orange, Fable red), the effort by level (`low` green, `medium` yellow,
+`high` orange, `xhigh` red, `max` maroon). With these fill colours off (`config --level-colors off`, key `f`) each
+field has one fixed colour. Set `NO_COLOR=1` to turn colours off.
 
 ## Configure
-
-Run the interactive editor. It shows a live preview at the top after every change; below it are
-sections for fields, [themes](#themes), appearance (level, separator, colours) and the agent panel:
 
 ```bash
 claude-statusline configure   # or just: claude-statusline
 ```
 
-![The configurator: live preview, fields, themes, progress bars, appearance and the agent panel](docs/images/configure.png)
+Typed in a terminal, plain `claude-statusline` opens the configurator too (Claude Code always pipes its JSON in, so
+the status line itself is unaffected). It starts with the presets and a live preview; nothing is written until
+you save.
 
-Typed in a terminal with no input piped in, plain `claude-statusline` opens the editor too (Claude Code
-always pipes its JSON in, so the status line itself is unaffected).
+![The configurator: live preview, the list of presets, and what the chosen one shows](docs/images/configure.png)
+
+### Presets
+
+| Preset | Row 1 | Row 2 |
+| --- | --- | --- |
+| `minimal` | model, context, 5h, 7d | (one row, short texts) |
+| `saver` (new installs) | model, effort, context, 5h, 7d | cache, share, prompt |
+| `quality` | model, effort, context, 5h, 7d | cache, compactions, git |
+| `full` | model, effort, context, 5h, 7d | cache, share, prompt, compactions, git, skill; `agents` rows below |
+
+All of them warn about `pace` and `cache`, all but `minimal` about `jump` too. A preset never changes the look (theme, bars,
+colours, separator), and each can be on one row or two and at either detail level. `custom` is your own set.
+
+`full`, with two subagents at work:
+
+![The full preset: two rows and a row for each running subagent](docs/images/agents.png)
+
+| Key | On the list of presets |
+| --- | --- |
+| `↑` `↓`, `1`-`5` | choose |
+| `←` `→` | one row or two |
+| `l` | detail level |
+| `v` | preview: calm / with warnings |
+| `e` | edit the details of the chosen entry |
+| `n` | make a custom set from the chosen preset |
+| `enter` | save and exit |
+| `q`, `Esc` | quit without saving (asks again if there are unsaved changes) |
+
+### Details
+
+Key `e` opens three pages: Fields (what is shown and on which line), Layout (lines, detail level, warnings) and Look
+(theme, bars, colours). Changing a preset's fields or warnings turns it into your custom set.
+
+![The Fields page of the configurator: the fields grouped by line](docs/images/configure-fields.png)
 
 | Key | Action |
 | --- | --- |
-| `↑` `↓` (or `k` `j`) | select a row |
-| `space` (or a digit `1`-`9`) | show / hide the field, pick the theme, change the setting |
-| `u` `d` (or `Shift+↑` `Shift+↓`) | move the field up / down (hidden fields too; space never moves a row) |
-| `←` `→` | previous / next value of the selected theme or setting; on field rows the detail level (`minimal`, `normal`, `detailed`) |
-| `t` | next theme |
-| `l` | next detail level |
-| `s` / `S` | next separator preset / type your own |
-| `c` | colours on / off |
-| `f` | fill colours (green / yellow / red by how full, model by price, effort by level) on / off |
-| `a` (or `space` on its on/off row) | [agent panel](#agent-panel) on / off; its fields show only while it is on |
+| `tab` | next page |
+| `↑` `↓` (`k` `j`) | select a row |
+| `space` | show / hide the field, change the setting |
+| `1` `2` | put the field on line 1 / 2 |
+| `u` `d` (`Shift+↑` `Shift+↓`) | move the field; past the end of its line it goes to the other one |
+| `←` `→` | previous / next value of a setting |
+| `t`, `b`, `l`, `c`, `f` | next theme, next bar style, detail level, colours, fill colours |
+| `s` / `S` | next separator / type your own |
 | `r` | reset to defaults |
 | `enter` | save and exit |
-| `q` / `Esc` | quit (asks again if there are unsaved changes) |
+| `Esc` | back to the presets; the edits stay |
+| `q` | quit without saving |
 
-When the input is not a terminal (for example piped), it falls back to text commands, one per
-line: a number toggles a field, `u<n>` / `d<n>` moves one, `a` agent panel on / off, `a<n>` toggles
-agent panel field n, `t` next theme, `t<n>` theme n, `b<n>` bar style n, `p<n>` bar on / off
-for field n (1 context, 2 5h, 3 7d), `l` level, `s` separator, `c` colours, `f` fill colours, `r` reset, `w` save, `q` quit.
+When the input is not a terminal (for example piped), the configurator takes one text command per line and lists
+them itself ([all commands](docs/references/configurator.md#text-mode)).
 
-Or set options directly:
+### Options without the configurator
 
 ```bash
-claude-statusline config --level minimal --fields model,context,5h,7d --separator " · "
+claude-statusline config --preset quality               # a ready-made set
+claude-statusline config --preset full --rows 1         # other options win over the preset
+claude-statusline config --fields model,context/5h,7d   # the slash starts row 2
+claude-statusline config --rows 1            # everything on one row; 2: two rows
+claude-statusline config --level minimal     # short texts, no bars or reset times; or normal
+claude-statusline config --warnings pace,cache   # or none
+claude-statusline config --theme plain --separator " · "
+claude-statusline config --bars off          # no progress bars on context, 5h and 7d
+claude-statusline config --level-colors off  # one colour per field instead of green to red
 claude-statusline config --colors off
-claude-statusline config --theme slant   # see Themes below
-claude-statusline config --bars context,5h,7d   # progress bars on these fields; none: no bars
-claude-statusline config --level-colors off     # one colour instead of green / yellow / red
-claude-statusline config --rows 2   # session on row 1, plan limits (5h, 7d, share) on row 2
-claude-statusline config --refresh 5  # re-run every 5 s (at least 3); 0 or off: events only
-claude-statusline config --agent-panel on   # agent rows in Claude Code < 2.1.325; off: remove
-claude-statusline config --show       # print current settings
-claude-statusline config --reset      # back to defaults
-claude-statusline preview             # print a sample line with the current settings
+claude-statusline config --refresh 5         # re-run every 5 s (at least 3); 0 or off: events only
+claude-statusline config --agent-panel on    # agent rows in Claude Code < 2.1.325; off: remove
+claude-statusline config --show              # print current settings
+claude-statusline config --reset             # back to the built-in defaults (not a preset)
+claude-statusline preview                    # print a sample line with the current settings
 ```
 
-Settings are stored in `~/.claude/claude-statusline.json` (override with the
-`CLAUDE_STATUSLINE_CONFIG` environment variable). Fields: `model`, `effort`, `skill`, `context`, `cache`,
-`5h`, `7d`, `share`, `cacheio` and `agents` (all on by default except `agents`; change them with
-`claude-statusline configure` or `--fields`). The agent panel has its own `agent_fields` (`time`,
-`tokens`, `model`, `effort`, `skill`, `cache`, `share`), set in its own section of `configure`; as in the
-main line, `effort` sits next to the model, and on its own only when `model` is off. The order in `fields` is the order on the line.
+Settings are stored in `~/.claude/claude-statusline.json` (override with the `CLAUDE_STATUSLINE_CONFIG`
+environment variable). The order in `fields` is the order on the line, and `line2` lists the fields of the second row.
+Settings saved before version 1.5 keep their fields, with the plan limits on the second row and no warnings.
 
-Rows (`--rows`, the Rows setting of `configure`): `1` puts every field on one row; `2` (default)
-splits them, the session (`model`, `effort`, `skill`, `context`, `cache`, `cacheio`) on the first row and the
-plan limits (`5h`, `7d`, `share`) on the second, each row in the configured order and theme.
-
-Detail levels:
-
-- `minimal`: percentages only, no reset times or session share details.
-- `normal`: the default, shown at the top of this page.
-- `detailed`: adds tokens left in the context, the cache TTL, weekday of the reset, and the
-  session's weighted tokens next to its share. The `cacheio` field shows exact token counts.
+On a narrow terminal a row that does not fit gets shorter: first its fields switch to shorter forms,
+then the least important ones disappear ([details](docs/references/layout.md)).
 
 ### Themes
 
-A theme sets how the fields are drawn (`--theme` or the Theme section of `configure`, which shows
-a sample of each):
+A theme sets how the fields are drawn (`--theme`, or the Look page of `configure`):
+
+![The five themes](docs/images/themes.png)
 
 | Theme | Look |
 | --- | --- |
@@ -124,44 +157,43 @@ a sample of each):
 | `boxes` | coloured frame `╭─╮ │ │ ╰─╯` around each field: three rows |
 
 Filled themes colour the block by state: context and limits at the same five fill levels as the
-text, model and effort in blocks of their own by price and level (with fill colours off each in its own colour, so neighbouring blocks never merge; two
-neighbours of the same colour get a thin `│` between them), cache blue (`1h`), magenta (`5m`) or grey (expired). The shapes are
+text, model and effort in blocks of their own by price and level (two neighbours of the same colour get a
+thin `│` between them), cache blue (`1h`), magenta (`5m`) or grey (expired). The shapes are
 standard Unicode characters, so no Nerd Font is needed.
-Context and the `5h` / `7d` limits fill up towards a limit, so each can show a progress bar
-(`--bars`, or the "show a bar on" rows of the Progress bar section of `configure`); by default
-all three have one, and the `minimal` level shows none. All bars share one style (`--bar`, key `b`):
+Context and the `5h` / `7d` limits fill up towards a limit, so each shows a progress bar
+(`--bars off` turns them off; the `minimal` level shows none). All bars share one style (`--bar`, key `b`):
 
 | Bar | Look |
 | --- | --- |
 | `auto` (default) | `ascii` on `plain` / `boxes`, `bricks` on the filled themes |
-| `ascii` | `[########------------]` |
-| `bricks` | `▮▮▮▮▮▮▮▮▯▯▯▯▯▯▯▯▯▯▯▯` |
-| `dots` | `●●●●●●●●○○○○○○○○○○○○` |
-| `blocks` | `████████░░░░░░░░░░░░` |
-| `line` | `━━━━━━━━╌╌╌╌╌╌╌╌╌╌╌╌` |
+| `ascii` | `[####------]` |
+| `bricks` | `▮▮▮▮▯▯▯▯▯▯` |
+| `dots` | `●●●●○○○○○○` |
+| `blocks` | `████░░░░░░` |
+| `line` | `━━━━╌╌╌╌╌╌` |
 
 The separator is used by `plain` only. With colours off the filled themes fall back to `plain`.
-The agent panel keeps its own plain rows.
 
 ### Agent panel
 
 > **Claude Code 2.1.325 and later no longer support custom agent rows:** the
 > `subagentStatusLine` setting is deprecated and has no effect, the rows below the prompt always
 > look the default way. To see each running agent (type, task, model, effort, context, last skill, run
-> time) turn on the `agents` field instead: `claude-statusline configure`, or add `agents` to
-> `--fields`, e.g. `claude-statusline config --fields model,effort,skill,context,cache,5h,7d,share,agents`.
-> Each agent then gets a row of its own below the status line.
+> time) turn on the `agents` field instead: on the Fields page of `claude-statusline configure`, with
+> `config --preset full`, or in `--fields`. Each agent then gets a row of its own below the status line.
 
-Optional, off by default: `claude-statusline config --agent-panel on` (or `a` in
-`claude-statusline configure`) sets Claude Code's
+Turned on by a first `install`; otherwise `claude-statusline config --agent-panel on` sets Claude Code's
 `subagentStatusLine` to `claude-statusline subagent` (`off` removes it; a `subagentStatusLine`
 of another tool is never touched). While subagents are listed below the prompt, the row of each
-running subagent then ends with its share of the 5-hour limit so far, in points of the whole
-limit:
+running subagent then ends with its run time, tokens, model, effort, last skill, cache and share of the 5-hour
+limit so far, in points of the whole limit: at `5h 50%`, `~4.8%` means 4.8 of those 50 points. In the `plain` theme:
 
 ```
-◯ worker  Compiling main, unit, androidTest sources     6m 13s · ↓ 82.3k tokens · 5h ~20.7%
+explorer  Mapping the config module           6m 15s · ↓ 59.3k tokens · Sonnet 5.5 (medium) · skill: plan-tracker · cache 5m until 09:03:20 · 5h ~4.8%
 ```
+
+`agent_fields` in the settings file chooses and orders these parts (`time`, `tokens`, `model`, `effort`, `skill`,
+`cache`, `share`); the rows follow the theme, except `boxes`, which they draw as `plain`.
 
 Claude Code replaces the whole row with what the command returns, so the command redraws the
 name, description, run time and tokens the way Claude Code does and adds the share; finished
@@ -182,17 +214,17 @@ What a timed refresh updates while a subagent works:
 | Field | Changes? | Why |
 |---|---|---|
 | `5h`, `7d` | yes | Claude Code takes them from the last API response, subagent calls included |
-| `share` | yes | it reads the subagent transcripts from disk |
+| `share`, `prompt`, `agents` | yes | they read the subagent transcripts from disk |
+| `git` | yes | it asks git on every run |
 | `context`, `cache`, `cacheio` | no | they describe the main thread only |
 
 Each run also logs the current limit reading (see
 [How the session share is estimated](#how-the-session-share-is-estimated)): the more often it
-runs, the shorter the spans each rise is split over. A run takes about 0.1 s, so 10 s costs
-about 1% of one CPU core per open session.
+runs, the shorter the spans each rise is split over. A run takes about 0.2 s, so 10 s costs
+about 2% of one CPU core per open session.
 
 `cacheio` shows what the last API call did with the prompt cache: `read` is tokens served from
-(a cache hit), `write` is tokens newly stored in it. `minimal` shows `r 118k w 4k`; `detailed`
-shows exact counts. It reads the same transcript as `cache`, so it shows `cache i/o: none` until
+(a cache hit), `write` is tokens newly stored in it. `minimal` shows `r 118k w 4k`. It reads the same transcript as `cache`, so it shows `cache i/o: none` until
 the first call of the session.
 
 It shows only the last call, not the whole session. Each call re-reads the context from the cache,
@@ -213,7 +245,7 @@ claude-statusline install
 
 `install` sets `statusLine` in `~/.claude/settings.json` (with a 10 s
 [refresh interval](#refresh-interval), or the one you already had) and keeps a backup of the
-file. The [agent panel](#agent-panel) is turned on separately.
+file. A first install turns on the [agent panel](#agent-panel) too.
 Restart Claude Code or send a message to see it.
 
 Try it once without installing: `uvx --from git+https://github.com/dgrebowiec/claude-statusline claude-statusline preview`
@@ -227,7 +259,8 @@ python3 -m claude_statusline preview
 ```
 
 With a clone, set `statusLine.command` in `~/.claude/settings.json` to
-`python3 -m claude_statusline` by hand, because `install` writes the command name only.
+`PYTHONPATH=/path/to/claude-statusline python3 -m claude_statusline` by hand: Claude Code does not run it
+from the clone's directory.
 
 ## Update
 
@@ -241,6 +274,10 @@ claude-statusline --version           # shows the installed version
 The `statusLine` entry in `settings.json` does not change on upgrade, so there is no need to run
 `install` again. Restart Claude Code or send a message to see the new version.
 
+When an update brings something new to set, the line ends with a dim `✦ new in 1.5: claude-statusline configure`,
+if there is room for it. It goes away once you open the configurator or change a setting with `config`, and after 3
+days at the latest. It only compares the installed version with the last one you saw; nothing is looked up online.
+
 With a clone, update it with `git pull` in the clone's directory.
 
 ## Uninstall
@@ -251,8 +288,8 @@ With a clone, update it with `git pull` in the clone's directory.
    claude-statusline uninstall
    ```
 
-   This deletes only the `statusLine` entry when it points to this tool, and keeps a backup of
-   `settings.json`. If you want the previous status line back, copy the most recent
+   This deletes the `statusLine` and `subagentStatusLine` entries when they point to this tool, and keeps a
+   backup of `settings.json`. If you want the previous status line back, copy the most recent
    `~/.claude/settings.json.bak-*` over `settings.json`.
 
 2. Remove the program:
@@ -262,23 +299,20 @@ With a clone, update it with `git pull` in the clone's directory.
    # or: uv tool uninstall claude-statusline
    ```
 
-3. Optional: delete the cache of window totals:
+3. Optional: delete the cache of window totals and your settings:
 
    ```bash
-   rm -rf ~/.cache/claude-statusline
+   rm -rf ~/.cache/claude-statusline ~/.claude/claude-statusline.json
    ```
 
 Restart Claude Code (or send a message) after uninstalling so the change takes effect.
-
-Without installing, you can also clone the repo and run `python -m claude_statusline`
-from it (set `statusLine.command` to that command by hand).
 
 ## How the session share is estimated
 
 Anthropic does not publish how subscription limits are counted. The estimate uses the same
 relative weights as [claude-token-report](https://github.com/dgrebowiec/claude-token-report):
 
-- input 1, cache read 0.1, cache write 1.25 (5 min) or 2 (1 h), output 5,
+- input 1, cache read by the model's price (0.1 on Opus 5, 0.05 on Opus 5.5), cache write 1.25 (5 min) or 2 (1 h), output 5,
 - multiplied by the model's price relative to Opus 5 (e.g. Sonnet 5.5 is 0.4).
 
 A fixed ratio of weighted tokens to limit percent does not hold: in one 5-hour window, 1M
@@ -304,7 +338,8 @@ Both totals count usage since the window started (`reset time - 5 h` or `- 7 d`)
 Only local transcripts in `~/.claude/projects` are counted, including subagents of the session.
 Calls of the last 7 days are kept in an index
 (`~/.cache/claude-statusline/index.json`); each run reads only lines added to transcripts since
-the previous run, so the totals are always current and a run takes well under 0.1 s.
+the previous run, so the totals are always current and a run takes about 0.2 s. Only the first run, which builds the
+index, can take several seconds.
 
 ## Limits
 

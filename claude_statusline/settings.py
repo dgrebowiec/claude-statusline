@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 MARKERS = ("claude-statusline", "claude_statusline")  # how we recognise our own entry
-MIN_REFRESH = 3       # seconds; each run takes ~0.1 s, so shorter gains little and costs CPU
+MIN_REFRESH = 3       # seconds; each run takes ~0.2 s, so shorter gains little and costs CPU
 DEFAULT_REFRESH = 10  # seconds; set on install so subagent work shows up while it happens
 
 
@@ -49,10 +49,19 @@ def _is_ours(entry: Any) -> bool:
     return any(marker in command for marker in MARKERS)
 
 
-def install(path: Path, command: Optional[str] = None) -> Optional[Path]:
+def has_our_statusline(path: Path) -> bool:
+    """True when statusLine already points to this tool."""
+    try:
+        return _is_ours(_load(path).get("statusLine"))
+    except (OSError, ValueError):
+        return False
+
+
+def install(path: Path, command: Optional[str] = None, agent_panel: bool = False) -> Optional[Path]:
     """Points statusLine at this tool. Returns the backup path, if a file existed.
 
-    A refresh interval already set is kept; otherwise DEFAULT_REFRESH is set.
+    A refresh interval already set is kept; otherwise DEFAULT_REFRESH is set. `agent_panel` turns
+    the rows of Claude Code's agent panel on too, unless subagentStatusLine is already in use.
     """
     data = _load(path)
     backup = _backup(path)
@@ -60,8 +69,14 @@ def install(path: Path, command: Optional[str] = None) -> Optional[Path]:
     refresh = old.get("refreshInterval") if isinstance(old, dict) else None
     data["statusLine"] = {"type": "command", "command": command or default_command(),
                           "refreshInterval": refresh or DEFAULT_REFRESH}
+    if agent_panel and data.get("subagentStatusLine") is None:
+        data["subagentStatusLine"] = _agent_panel_entry(command)
     _save(path, data)
     return backup
+
+
+def _agent_panel_entry(command: Optional[str]) -> Dict[str, Any]:
+    return {"type": "command", "command": f"{command or default_command()} subagent"}
 
 
 def get_agent_panel(path: Path) -> bool:
@@ -88,8 +103,7 @@ def set_agent_panel(path: Path, on: bool, command: Optional[str] = None) -> bool
         return False
     _backup(path)
     if on:
-        data["subagentStatusLine"] = {"type": "command",
-                                      "command": f"{command or default_command()} subagent"}
+        data["subagentStatusLine"] = _agent_panel_entry(command)
     else:
         del data["subagentStatusLine"]
     _save(path, data)

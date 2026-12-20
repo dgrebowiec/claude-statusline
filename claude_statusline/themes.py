@@ -7,6 +7,7 @@ the outline themes keep the text colours and draw a border in the segment's tone
 The shapes are standard Unicode characters (no Nerd Font needed).
 """
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
@@ -70,6 +71,9 @@ PALETTE: Dict[str, Tuple[int, int, int]] = {
     "expired": (240, 252, 244),
     "none": (238, 250, 244),
     "share": (61, 231, 105),
+    "prompt": (96, 231, 141),
+    "compactions": (136, 16, 179),
+    "git": (65, 231, 114),
     "usage": (66, 231, 73),
     "usage_context": (66, 231, 73),   # grey teal
     "usage_5h": (30, 231, 37),        # teal
@@ -78,8 +82,39 @@ PALETTE: Dict[str, Tuple[int, int, int]] = {
 }
 
 
+def _cells(char: str) -> int:
+    """Terminal columns of one character: two for CJK and emoji, none for combining marks."""
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
 def visible_len(text: str) -> int:
-    return len(re.sub(r"\033\[[0-9;]*m", "", text))
+    """Terminal columns of `text`, colour codes left out."""
+    plain = re.sub(r"\033\[[0-9;]*m", "", text)
+    return len(plain) if plain.isascii() else sum(map(_cells, plain))
+
+
+def clip(text: str, width: int) -> str:
+    """`text` cut to `width` columns, ending in "…" when cut; its colour codes stay."""
+    if visible_len(text) <= width:
+        return text
+    room = width - 1  # the ellipsis
+    out = []
+    for part in re.split(r"(\033\[[0-9;]*m)", text):
+        if part.startswith("\033"):
+            out.append(part)
+            continue
+        for char in part:
+            if room < 0:
+                break
+            if _cells(char) > room:
+                out.append("…" if width > 0 else "")
+                room = -1
+                break
+            out.append(char)
+            room -= _cells(char)
+    return "".join(out)
 
 
 def _colours(tone: str) -> Tuple[int, int, int]:

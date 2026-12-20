@@ -28,6 +28,10 @@ published and marked Latest. A pushed tag without `gh release create` does NOT a
   (`config --rows 2`, key `f`, `agents` field). Mention changed defaults and what happens to
   existing settings files.
 
+- News: if the release brings something new to set, update `VERSION` and `TEXT` in
+  `claude_statusline/news.py` (the note after an update); otherwise leave them. They must name the
+  version being released.
+
 ## 3. README.md
 
 - Every new option, field, key and default must be described: feature list at the top,

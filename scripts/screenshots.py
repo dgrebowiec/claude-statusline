@@ -2,8 +2,8 @@
 
     python3 scripts/screenshots.py
 
-Renders the default status line (with the agents rows) and the configurator to ANSI, turns that
-into HTML the way a terminal draws it (◤ and ▓▒░ fill the whole cell), shoots it with headless
+Renders the status line (calm, with warnings, with subagents, in every theme) and the configurator to
+ANSI, turns that into HTML the way a terminal draws it (◤ and ▓▒░ fill the whole cell), shoots it with headless
 Chrome (google-chrome or chromium) and crops the background off with Pillow.
 """
 import html
@@ -122,13 +122,30 @@ def shoot(text, out):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sys.path.insert(0, root)
-    from claude_statusline.config import DEFAULT_FIELDS, Config
     from claude_statusline.configure import Editor
+    from claude_statusline.presets import DEFAULT_PRESET, preset_config
     from claude_statusline.render import preview
+    from claude_statusline.themes import THEME_NAMES
     images = os.path.join(root, "docs", "images")
     os.makedirs(images, exist_ok=True)
-    shoot(preview(Config(fields=DEFAULT_FIELDS + ["agents"])), os.path.join(images, "statusline.png"))
-    shoot("\n".join(Editor(Config()).screen(100)), os.path.join(images, "configure.png"))
+
+    def themes():
+        for name in THEME_NAMES:
+            config = preset_config(DEFAULT_PRESET)
+            config.theme, config.fields = name, ["model", "effort", "context", "5h", "7d"]
+            yield f"\033[2m{name}\033[0m\n{preview(config, calm=True)}"
+
+    presets = Editor(preset_config(DEFAULT_PRESET))
+    details = Editor(preset_config(DEFAULT_PRESET), view="details")
+    for name, text in {
+        "statusline": preview(preset_config(DEFAULT_PRESET), calm=True),
+        "warnings": preview(preset_config(DEFAULT_PRESET)),
+        "agents": preview(preset_config("full"), calm=True),
+        "themes": "\n\n".join(themes()),
+        "configure": "\n".join(presets.screen(110)),
+        "configure-fields": "\n".join(details.screen(110)),
+    }.items():
+        shoot(text, os.path.join(images, f"{name}.png"))
 
 
 if __name__ == "__main__":

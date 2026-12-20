@@ -53,6 +53,14 @@ def test_tail_lines_returns_last_lines(tmp_path):
     assert tail_lines(path, 3) == ["7", "8", "9"]
 
 
+def test_tail_lines_sees_lines_added_since_the_last_read(tmp_path):
+    path = _write(tmp_path / "t.jsonl", ["a", "b"])
+    assert tail_lines(path, 5) == ["a", "b"]
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("c\n")
+    assert tail_lines(path, 5) == ["a", "b", "c"]
+
+
 def test_usage_record_skips_non_usage_lines():
     assert usage_record('{"type":"user","timestamp":"2026-10-17T12:00:00Z"}') is None
     assert usage_record("not json") is None

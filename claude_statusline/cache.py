@@ -11,9 +11,31 @@ def context_tokens(transcript: str, lines: int = 400) -> Optional[int]:
     for line in reversed(tail_lines(transcript, lines)):
         rec = usage_record(line)
         if rec is not None:
-            read, write = _cache_io(rec["usage"])
-            return (rec["usage"].get("input_tokens") or 0) + read + write
+            return _context_size(rec["usage"])
     return None
+
+
+def context_growth(transcript: str, lines: int = 400) -> Optional[int]:
+    """Tokens the context gained between the last two API calls; negative after a compaction.
+
+    A call is written as several entries with the same message id; they count once. None with
+    fewer than two calls.
+    """
+    last = None  # (key, context size) of the last call
+    for line in reversed(tail_lines(transcript, lines)):
+        rec = usage_record(line)
+        if rec is None:
+            continue
+        if last is None:
+            last = rec["key"], _context_size(rec["usage"])
+        elif rec["key"] != last[0]:
+            return last[1] - _context_size(rec["usage"])
+    return None
+
+
+def _context_size(usage: Dict[str, Any]) -> int:
+    read, write = _cache_io(usage)
+    return (usage.get("input_tokens") or 0) + read + write
 
 
 def _cache_io(usage: Dict[str, Any]) -> Tuple[int, int]:
